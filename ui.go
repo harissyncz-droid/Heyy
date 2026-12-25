@@ -1,8 +1,3 @@
-// This file replicates main-music-rx's exact visual UI (English only, per
-// this rewrite's i18n scope decision): the /start home screen animation +
-// caption + buttons (build_home_screen), and the now-playing player card
-// (setup_player_ui) — same emoji, same "small caps"/bold-unicode styling,
-// same blockquote layout, same button glyphs and callback_data, same URLs.
 package main
 
 import (
@@ -20,8 +15,6 @@ import (
 
 const maxTitleLen = 20
 
-// Links behind the bot's buttons. Each can be set from the environment.
-// addToGroupURL is filled in at startup from the bot's own username.
 var (
 	communityURL    = getenv("COMMUNITY_URL", "")
 	supportURL      = getenv("SUPPORT_URL", "")
@@ -30,9 +23,6 @@ var (
 	addToGroupURL   = ""
 )
 
-// toBoldUnicode maps ASCII letters to their Unicode "mathematical bold"
-// codepoints — matches main-music-rx's to_bold_unicode exactly, letter for
-// letter.
 func toBoldUnicode(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -48,12 +38,6 @@ func toBoldUnicode(s string) string {
 	return b.String()
 }
 
-// actorOf renders the person who triggered an action as a clickable
-// mention, or "" when nobody did (auto-advance, idle timeout).
-//
-// Control actions name whoever performed them so the chat can see a person
-// did it. Without this, a track vanishing mid-song looked like the bot
-// deciding on its own, and people assumed it had broken.
 func actorOf(u *telegram.User) string {
 	if u == nil {
 		return ""
@@ -61,8 +45,6 @@ func actorOf(u *telegram.User) string {
 	return mentionUser(u.ID, u.FirstName)
 }
 
-// byActor renders the " · by <user>" suffix appended to control messages,
-// or "" for actions nobody triggered.
 func byActor(actor string) string {
 	if actor == "" {
 		return ""
@@ -70,8 +52,6 @@ func byActor(actor string) string {
 	return "\n<i>by</i> " + actor
 }
 
-// visibleButtons drops link buttons whose link is not configured, and any row
-// left empty. Telegram rejects a whole message over one button with no target.
 func visibleButtons(kb telegram.InlineKeyboard) telegram.InlineKeyboard {
 	var out telegram.InlineKeyboard
 	for _, row := range kb {
@@ -88,8 +68,6 @@ func visibleButtons(kb telegram.InlineKeyboard) telegram.InlineKeyboard {
 	return out
 }
 
-// mentionUser builds the HTML clickable mention the Python bot used for
-// "requested by" (f'<a href="tg://user?id={id}">{first_name}</a>').
 func mentionUser(userID int64, name string) string {
 	if name == "" {
 		name = "Someone"
@@ -97,8 +75,6 @@ func mentionUser(userID int64, name string) string {
 	return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, userID, htmlEscape(name))
 }
 
-// queueAddedCaption replicates the Python bot's "added to queue" message
-// exactly — same small-caps labels, same field order, same arrows.
 func queueAddedCaption(title, readableDuration, requesterMention string, position int) string {
 	return fmt.Sprintf(
 		"<b>✨ ᴀᴅᴅᴇᴅ ᴛᴏ ǫᴜᴇᴜᴇ</b>\n\n"+
@@ -110,8 +86,6 @@ func queueAddedCaption(title, readableDuration, requesterMention string, positio
 	)
 }
 
-// queueAddedKeyboard is the Skip/Clear pair the Python bot attached to
-// every "added to queue" reply — the buttons that were missing here.
 func queueAddedKeyboard() telegram.InlineKeyboard {
 	return telegram.InlineKeyboard{
 		{
@@ -121,12 +95,9 @@ func queueAddedKeyboard() telegram.InlineKeyboard {
 	}
 }
 
-// welcomeImageURL is the picture on the home screen.
-const welcomeImageURL = "https://res.cloudinary.com/dtz0urit6/image/upload/q_auto:best,f_jpg/cloudinary-tools-uploads/nm0gszpscmmz2ymdhaoy"
+// Updated SHADOW MUSIC welcome image.
+const welcomeImageURL = "https://i.postimg.cc/Kv11JRbv/7509ab97aae199e6e9ffd9081e0d8165.jpg"
 
-// sendHome posts the home screen: the bot's picture with the caption and
-// buttons under it. Telegram fetches the picture by URL; if that fails the bot
-// downloads it and uploads the bytes, and only then falls back to plain text.
 func (a *App) sendHome(chatID int64, caption string, kb telegram.InlineKeyboard) {
 	_, err := a.tg.SendPhoto(chatID, welcomeImageURL, caption, kb)
 	if err == nil {
@@ -143,7 +114,6 @@ func (a *App) sendHome(chatID int64, caption string, kb telegram.InlineKeyboard)
 	}
 }
 
-// fetchImage downloads a picture of at most 10 MB (Telegram's photo limit).
 func fetchImage(url string) ([]byte, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Get(url)
@@ -164,7 +134,6 @@ func fetchImage(url string) ([]byte, error) {
 	return data, nil
 }
 
-// shortTitle trims title to n characters with an ellipsis.
 func shortTitle(title string, n int) string {
 	runes := []rune(title)
 	if len(runes) <= n {
@@ -173,31 +142,7 @@ func shortTitle(title string, n int) string {
 	return string(runes[:n-1]) + "…"
 }
 
-// assistantMissingCard explains that the voice-chat account couldn't get
-// into the group, and — crucially — names the account someone can add by
-// hand to fix it immediately.
-//
-// Naming it is not a nicety. Telegram rate-limits an account inviting
-// *itself* into a group, and once that limit is hit no amount of retrying
-// helps; each /play is another invite attempt and lengthens the penalty. A
-// member adding the account is not rate-limited at all, so it is the only
-// action that works during a limit — and it is useless advice unless the
-// message says which account. The old text said "give it a few seconds and
-// hit /play again", which was the one thing guaranteed not to work.
-//
-// Only the account belonging to the server this chat is actually assigned
-// to is named. The bot runs several, but a chat is pinned to one, and that
-// is the only account whose presence in this group makes any difference —
-// listing the others invites someone to add an account that will never be
-// asked to play here.
-//
-// until/allLimited are best-effort extras: when the bot has actually
-// observed a flood wait it can give a real countdown, but the card must
-// still be useful when it hasn't, which is why naming the account is
-// unconditional.
 func assistantMissingCard(missing *assistantMissingError, until time.Time, allLimited bool) (string, telegram.InlineKeyboard) {
-	// Mention() falls back to a clickable tg:// link when the account has
-	// no @username, so this never renders as a bare "@".
 	account := missing.Mention()
 
 	var b strings.Builder
@@ -223,9 +168,6 @@ func assistantMissingCard(missing *assistantMissingError, until time.Time, allLi
 	})
 }
 
-// humanizeWait renders a rate-limit countdown the way someone waiting
-// would say it. Rounds up, because telling a group "1 minute" for 61
-// seconds and having it fail again is worse than rounding the other way.
 func humanizeWait(d time.Duration) string {
 	if d <= 0 {
 		return "a moment"
@@ -255,7 +197,6 @@ func humanizeWait(d time.Duration) string {
 	return fmt.Sprintf("%dh %dm", hours, rem)
 }
 
-// oneLineTitle truncates to maxTitleLen chars, matching _one_line_title.
 func oneLineTitle(title string) string {
 	runes := []rune(title)
 	if len(runes) <= maxTitleLen {
@@ -264,33 +205,24 @@ func oneLineTitle(title string) string {
 	return string(runes[:maxTitleLen-1]) + "…"
 }
 
-// buildHomeScreen returns the caption + keyboard build_home_screen
-// produces (English only), rendered as HTML rather than the Python bot's
-// Markdown. That's deliberate, not a drift: the original ran on Pyrogram,
-// whose ParseMode.MARKDOWN accepts `**bold**` and `>` blockquotes as
-// extensions. The plain Bot API this rewrite uses has neither in its
-// legacy "Markdown" mode — it wants `*bold*` and has no blockquote at all
-// — so sending the original text verbatim rendered literal `**` and `>`
-// characters all over the home screen. HTML is the Bot API mode that
-// actually supports everything the original layout needs, so the visual
-// result matches while the markup differs. userLink is an HTML mention.
+// Updated stylish SHADOW MUSIC welcome screen.
 func buildHomeScreen(userLink string) (string, telegram.InlineKeyboard) {
 	caption := fmt.Sprintf(
-		"👋 <b>Hello,</b> %s<b>!</b>\n\n"+
-			"✨ <b>%s</b> ✨\n"+
+		"👋 <b>ʜᴇʟʟᴏ,</b> %s<b>!</b>\n\n"+
+			"✨ <b>𝗦𝗛𝗔𝗗𝗢𝗪 𝗠𝗨𝗦𝗜𝗖</b> ✨\n"+
 			"<i>ʏᴏᴜʀ ɢʀᴏᴜᴘ's ᴘᴇʀsᴏɴᴀʟ ᴅᴊ</i>\n\n"+
-			"<blockquote>🎵 <b>Premium Audio</b>\n"+
-			"│ 🚀 24x7 non-stop playback\n"+
-			"│ 🔊 High-fidelity, no lag\n"+
-			"│ 📀 YouTube · Spotify · Apple · Resso\n"+
-			"│ 🤖 Smart auto-queue</blockquote>\n"+
-			"<blockquote expandable>🛡 <b>Group Tools</b>\n"+
-			"│ 🛠 Ban, kick, mute, pause, skip\n"+
-			"│ ✨ Personal playlists that follow you\n"+
-			"│ 🎚 Smart load balancing across servers</blockquote>\n\n"+
-			"🤫 <tg-spoiler>Tip: try /play followed by any song name</tg-spoiler>\n"+
-			"👇 <i>Tap a button to start listening!</i>",
-		userLink, toBoldUnicode("WELCOME TO SHADOW MUSIC"),
+			"<blockquote>🎵 <b>ᴘʀᴇᴍɪᴜᴍ ᴀᴜᴅɪᴏ</b>\n"+
+			"│ 🚀 𝟸𝟺/𝟽 ɴᴏɴ-sᴛᴏᴘ ᴘʟᴀʏʙᴀᴄᴋ\n"+
+			"│ 🔊 ʜɪɢʜ-ғɪᴅᴇʟɪᴛʏ, ɴᴏ ʟᴀɢ\n"+
+			"│ 📀 ʏᴏᴜᴛᴜʙᴇ · sᴘᴏᴛɪғʏ · ᴀᴘᴘʟᴇ · ʀᴇssᴏ\n"+
+			"│ 🤖 sᴍᴀʀᴛ ᴀᴜᴛᴏ-ǫᴜᴇᴜᴇ</blockquote>\n"+
+			"<blockquote expandable>🛡 <b>ɢʀᴏᴜᴘ ᴛᴏᴏʟs</b>\n"+
+			"│ 🛠 ʙᴀɴ, ᴋɪᴄᴋ, ᴍᴜᴛᴇ, ᴘᴀᴜsᴇ, sᴋɪᴘ\n"+
+			"│ ✨ ᴘᴇʀsᴏɴᴀʟ ᴘʟᴀʏʟɪsᴛs\n"+
+			"│ 🎚 sᴍᴀʀᴛ sᴇʀᴠᴇʀ ʟᴏᴀᴅ ʙᴀʟᴀɴᴄɪɴɢ</blockquote>\n\n"+
+			"🤫 <tg-spoiler>💡 ᴛɪᴘ: ᴛʀʏ /play ғᴏʟʟᴏᴡᴇᴅ ʙʏ ᴀ sᴏɴɢ ɴᴀᴍᴇ</tg-spoiler>\n"+
+			"👇 <i>ᴛᴀᴘ ᴀ ʙᴜᴛᴛᴏɴ ᴛᴏ sᴛᴀʀᴛ ʟɪsᴛᴇɴɪɴɢ!</i>",
+		userLink,
 	)
 
 	kb := telegram.InlineKeyboard{
@@ -307,8 +239,6 @@ func buildHomeScreen(userLink string) (string, telegram.InlineKeyboard) {
 	return caption, visibleButtons(kb)
 }
 
-// randomTip mirrors random_tip: a tip line ~40% of the time, else "". Only
-// includes tips for features this bot actually has.
 func randomTip() string {
 	if rand.Float64() > 0.4 {
 		return ""
@@ -326,11 +256,6 @@ func randomTip() string {
 	return tips[rand.Intn(len(tips))]
 }
 
-// The Python bot's two-stage progress feedback, replicated exactly: a bare
-// snowflake goes out the instant the command lands (message.reply("❄️")),
-// then that same message is edited into the fuller status text once the
-// search resolves and playback is actually being set up
-// (send_processing_message), and finally replaced by the player card.
 const processingSnowflake = "❄️"
 
 const processingStatus = "<blockquote><b>✨ Hold on…</b>\n" +
@@ -338,10 +263,8 @@ const processingStatus = "<blockquote><b>✨ Hold on…</b>\n" +
 	"💕 <i>Streaming will start in just a moment…</i></blockquote>"
 
 const processingStatusPremium = "<blockquote>✨ <b>ᴘʀᴇᴍɪᴜᴍ ᴅᴇᴛᴇᴄᴛᴇᴅ:</b> <b>ꜱᴘᴇᴇᴅ 𝟻x! 🚀</b>\n" +
-	"<i>ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ ᴀ ꜰᴇᴡ ꜱᴇᴄᴏɴᴅꜱ…</i></blockquote>"
+	"<i>ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ ᴀ ꜰᴇᴡ sᴇᴄᴏɴᴅs…</i></blockquote>"
 
-// Shown when the last song finishes and the assistant leaves — otherwise
-// the bot just went silent, which reads as it having crashed.
 const queueEndedText = "<blockquote><b>✅ ǫᴜᴇᴜᴇ ᴇɴᴅᴇᴅ</b></blockquote>\n\n" +
 	"That was the last track — I've left the voice chat.\n\n" +
 	"🎵 Start again any time with <code>/play &lt;song name&gt;</code>"
@@ -356,8 +279,6 @@ func queueEndedKeyboard() telegram.InlineKeyboard {
 	})
 }
 
-// playerCaption replicates setup_player_ui's base_caption exactly (English,
-// "API Playback" mode — this bot has no local-playback mode).
 func playerCaption(title, requesterMention, displayServer, modeText string) string {
 	caption := "<blockquote><b>🎧 sʜᴀᴅᴏᴡ ✘ ᴍᴜsɪᴄ</b> ⏤͟͞● <i>ɴᴏᴡ sᴛʀєᴀᴍɪɴɢ</i></blockquote>\n" +
 		"🎶 <b>" + htmlEscape(shortTitle(title, 42)) + "</b>\n\n" +
@@ -372,7 +293,6 @@ func playerCaption(title, requesterMention, displayServer, modeText string) stri
 	return caption
 }
 
-// progressBarStyled replicates get_progress_bar_styled exactly.
 func progressBarStyled(elapsed, total float64) string {
 	const barLength = 14
 	if total <= 0 {
@@ -392,10 +312,6 @@ func progressBarStyled(elapsed, total float64) string {
 
 var iso8601Pattern = regexp.MustCompile(`PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?`)
 
-// iso8601ToSeconds parses yt-api's ISO-8601 duration strings ("PT3M33S")
-// into seconds — matches main-music-rx's iso8601_to_seconds. Returns 0 for
-// anything it can't parse (e.g. a live stream with no duration), same as
-// the Python version treating that as "no progress bar total".
 func iso8601ToSeconds(d string) float64 {
 	m := iso8601Pattern.FindStringSubmatch(d)
 	if m == nil {
@@ -417,15 +333,10 @@ func formatTime(seconds float64) string {
 	return fmt.Sprintf("%d:%02d", m, s)
 }
 
-// playerKeyboard replicates setup_player_ui's base_keyboard exactly: the
-// same glyph-only control row, the progress-bar button, and the playlist
-// button, all with the same callback_data.
 func playerKeyboard(totalDurationSeconds float64) telegram.InlineKeyboard {
 	return playerKeyboardAt(0, totalDurationSeconds)
 }
 
-// playerKeyboardAt is the same keyboard with the progress bar advanced to
-// elapsed, so the first render and every later redraw share one layout.
 func playerKeyboardAt(elapsed, total float64) telegram.InlineKeyboard {
 	return telegram.InlineKeyboard{
 		{
